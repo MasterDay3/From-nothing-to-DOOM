@@ -108,7 +108,9 @@ CMakeFiles/sim.dir/main.cpp.o: /home/chasyuk/Documents/year_2/POK_semester_proje
   /usr/include/bits/stdint-intn.h \
   /usr/include/bits/stdint-least.h \
   /usr/include/bits/stdint-uintn.h \
+  /usr/include/bits/stdio.h \
   /usr/include/bits/stdio_lim.h \
+  /usr/include/bits/stdlib-bsearch.h \
   /usr/include/bits/stdlib-float.h \
   /usr/include/bits/struct_mutex.h \
   /usr/include/bits/struct_rwlock.h \
@@ -451,7 +453,13 @@ libs/vrEmu6502/src/libvrEmu6502.so:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/keylockerintrin.h:
 
+/usr/lib/gcc/x86_64-redhat-linux/16/include/fxsrintrin.h:
+
 /usr/include/bits/types/wint_t.h:
+
+/usr/lib/gcc/x86_64-redhat-linux/16/include/fmaintrin.h:
+
+/home/chasyuk/Documents/year_2/POK_semester_project/github/emulator_c/libs/ST7920Emulator/include/St7920Emulator.hpp:
 
 /usr/include/c++/16/backward/binders.h:
 
@@ -478,6 +486,8 @@ libs/vrEmu6502/src/libvrEmu6502.so:
 /usr/include/bits/stdio_lim.h:
 
 /usr/include/bits/types/__mbstate_t.h:
+
+/usr/include/bits/stdio.h:
 
 /usr/include/bits/select.h:
 
@@ -715,10 +725,6 @@ CMakeFiles/sim.dir/libs/ST7920Emulator/src/St7920Emulator.cpp.o:
 
 /usr/include/SDL2/SDL_render.h:
 
-/usr/include/bits/math-vector.h:
-
-/usr/include/bits/uio_lim.h:
-
 /usr/lib/gcc/x86_64-redhat-linux/16/include/emmintrin.h:
 
 /usr/include/SDL2/SDL_main.h:
@@ -779,14 +785,6 @@ CMakeFiles/sim.dir/libs/ST7920Emulator/src/St7920Emulator.cpp.o:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/clwbintrin.h:
 
-/usr/include/bits/waitflags.h:
-
-/usr/lib64/libc.so:
-
-/usr/include/SDL2/SDL_gesture.h:
-
-/usr/include/ctype.h:
-
 /usr/lib/gcc/x86_64-redhat-linux/16/include/sm3intrin.h:
 
 /usr/include/SDL2/SDL_mutex.h:
@@ -802,6 +800,18 @@ CMakeFiles/sim.dir/libs/ST7920Emulator/src/St7920Emulator.cpp.o:
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx10_2mediaintrin.h:
 
 /usr/include/SDL2/SDL_platform.h:
+
+/usr/include/bits/math-vector.h:
+
+/usr/include/bits/uio_lim.h:
+
+/usr/include/bits/waitflags.h:
+
+/usr/lib64/libc.so:
+
+/usr/include/SDL2/SDL_gesture.h:
+
+/usr/include/ctype.h:
 
 /usr/include/bits/xopen_lim.h:
 
@@ -993,6 +1003,8 @@ libs/vrEmu6522/src/libvrEmu6522.so:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx512ifmaintrin.h:
 
+/usr/include/bits/stdlib-bsearch.h:
+
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx512ifmavlintrin.h:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/lzcntintrin.h:
@@ -1020,9 +1032,3 @@ libs/vrEmu6522/src/libvrEmu6522.so:
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx512fp16intrin.h:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/float.h:
-
-/home/chasyuk/Documents/year_2/POK_semester_project/github/emulator_c/libs/ST7920Emulator/include/St7920Emulator.hpp:
-
-/usr/lib/gcc/x86_64-redhat-linux/16/include/fmaintrin.h:
-
-/usr/lib/gcc/x86_64-redhat-linux/16/include/fxsrintrin.h:

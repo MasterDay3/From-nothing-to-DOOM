@@ -84,7 +84,9 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o: /home/chasyuk/Documents/year_2/POK_semeste
   /usr/include/bits/stdint-intn.h \
   /usr/include/bits/stdint-least.h \
   /usr/include/bits/stdint-uintn.h \
+  /usr/include/bits/stdio.h \
   /usr/include/bits/stdio_lim.h \
+  /usr/include/bits/stdlib-bsearch.h \
   /usr/include/bits/stdlib-float.h \
   /usr/include/bits/struct_mutex.h \
   /usr/include/bits/struct_rwlock.h \
@@ -447,6 +449,8 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/limits.h:
 
+/usr/lib/gcc/x86_64-redhat-linux/16/include/keylockerintrin.h:
+
 /usr/include/c++/16/bits/move.h:
 
 /usr/include/c++/16/bits/cpp_type_traits.h:
@@ -504,6 +508,8 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o:
 /usr/include/bits/stdio_lim.h:
 
 /usr/include/bits/types/__mbstate_t.h:
+
+/usr/include/bits/stdio.h:
 
 /usr/include/bits/types/cookie_io_functions_t.h:
 
@@ -592,8 +598,6 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o:
 /usr/include/SDL2/SDL_power.h:
 
 /usr/include/bits/stdint-least.h:
-
-/usr/lib/gcc/x86_64-redhat-linux/16/include/keylockerintrin.h:
 
 /usr/include/SDL2/SDL_locale.h:
 
@@ -687,12 +691,6 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx10_2copyintrin.h:
 
-/usr/include/SDL2/SDL_video.h:
-
-/usr/include/bits/byteswap.h:
-
-/usr/include/c++/16/stdlib.h:
-
 /usr/include/bits/stdlib-float.h:
 
 /usr/include/SDL2/SDL_metal.h:
@@ -732,6 +730,12 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o:
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx10_2mediaintrin.h:
 
 /usr/include/SDL2/SDL_platform.h:
+
+/usr/include/SDL2/SDL_video.h:
+
+/usr/include/c++/16/stdlib.h:
+
+/usr/include/bits/byteswap.h:
 
 /usr/include/SDL2/SDL_render.h:
 
@@ -966,6 +970,8 @@ CMakeFiles/lcdtest.dir/lcdtest.cpp.o:
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx512fintrin.h:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx512ifmaintrin.h:
+
+/usr/include/bits/stdlib-bsearch.h:
 
 /usr/lib/gcc/x86_64-redhat-linux/16/include/avx512ifmavlintrin.h:
 

@@ -1,0 +1,32 @@
+Modules list:
+-------------
+doom.o:
+    CODE              Offs=000000  Size=004459  Align=00040  Fill=0000
+    RODATA            Offs=000000  Size=002254  Align=00100  Fill=0000
+    ZEROPAGE          Offs=000000  Size=0000E8  Align=00001  Fill=0000
+    VECTORS           Offs=000000  Size=000006  Align=00001  Fill=0000
+
+
+Segment list:
+-------------
+Name                   Start     End    Size  Align
+----------------------------------------------------
+ZEROPAGE              000000  0000E7  0000E8  00001
+RODATA                008000  00A253  002254  00100
+CODE                  00A280  00E6D8  004459  00040
+VECTORS               00FFFA  00FFFF  000006  00001
+
+
+Exports list by name:
+---------------------
+
+
+
+Exports list by value:
+----------------------
+
+
+
+Imports list:
+-------------
+
