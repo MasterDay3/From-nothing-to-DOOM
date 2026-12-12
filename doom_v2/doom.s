@@ -45,7 +45,8 @@ fb_tick        = GSTATE + $47
 door_anim_x    = GSTATE + $48
 door_anim_y    = GSTATE + $49
 door_anim_step = GSTATE + $4A
-; $4B..$4D: вільно
+fb_redraw_pending = GSTATE + $4B ; foreground flight update awaiting a 3D frame
+; $4C..$4D: вільно
 
 items_taken    = GSTATE + $4E
 level_items    = GSTATE + $4F
@@ -211,8 +212,8 @@ SPR_EHI  = SCAL_ENT + 7 * 57
 
 ; Згенеровані при старті безмаскові RAM-скалери ($2000..$32C8)
 FLS_STRIP  = $2000      ; 56 * 5 + 1 = 281B (швидкий вивід strip -> FB!)
-TEX_SET    = $2380      ; 56 * 17 + 1 = 953B (Ray 0 tex: 18 тактів/px!)
-TEX_ORA    = $2780      ; 56 * 19 + 1 = 1065B (Rays 1..3 tex: 21 такт/px!)
+TEX_SET    = $2380      ; 56 * 12 + 1 = 673 bytes
+TEX_ORA    = $2780      ; 56 * 14 + 1 = 785 bytes
 SPR_SCALER = $2C00      ; 56 * 31 + 1 = 1737B (unrolled billboard scaler: 20/34 тактів/px!)
 
 ROWDIRT  = $3300        ; 64B: прапорці змінених рядків FB
@@ -253,8 +254,8 @@ WALL_MARGIN = $28
 .assert (NSQHI + $0200) <= MOBX, error, "NSQHI overlaps MOBX"
 .assert (MOB_OY + MAX_MOBS) <= FLS_STRIP, error, "MOB_OY overlaps FLS_STRIP"
 .assert (FLS_STRIP + VIEW_H * 5 + 1) <= TEX_SET, error, "FLS_STRIP overlaps TEX_SET"
-.assert (TEX_SET + VIEW_H * 17 + 1) <= TEX_ORA, error, "TEX_SET overlaps TEX_ORA"
-.assert (TEX_ORA + VIEW_H * 19 + 1) <= SPR_SCALER, error, "TEX_ORA overlaps SPR_SCALER"
+.assert (TEX_SET + VIEW_H * 12 + 1) <= TEX_ORA, error, "TEX_SET overlaps TEX_ORA"
+.assert (TEX_ORA + VIEW_H * 14 + 1) <= SPR_SCALER, error, "TEX_ORA overlaps SPR_SCALER"
 .assert (SPR_SCALER + VIEW_H * 31 + 1) <= ROWDIRT, error, "SPR_SCALER overlaps ROWDIRT"
 .if PROF_EN
 .assert (ROWDIRT + 64) <= PROF_CAST_CYC, error, "ROWDIRT overlaps PROF"
@@ -320,7 +321,6 @@ ray_ang:  .res 1
 cslot:    .res 1        ; індекс у кільцевому кеші C_* = (cache_base + ri) & 63
 mapy:     .res 1
 negx:     .res 1
-negy:     .res 1
 ddxL:     .res 1
 ddxH:     .res 1
 ddyL:     .res 1
@@ -383,7 +383,6 @@ ptr3:     .res 2
 tex_ptr:  .res 2
 spr_ptr:  .res 2
 patch_ptr: .res 2
-jmp_ptr:  .res 2
 zp_jmp:   .res 3        ; JMP $0000 у ZP (9 тактів виклик замість 18!)
 tmp:      .res 1
 tmp2:     .res 1
@@ -417,14 +416,12 @@ bb_x0:    .res 1        ; поточний діапазон променів б�
 bb_x1:    .res 1
 bb_cd:    .res 1
 bb_type:  .res 1
-bb_w:     .res 1        ; повна ширина білборда у променях (2 * hw)
 bb_dx4:   .res 1        ; знакові координати сутності відносно гравця (4.4)
 bb_dy4:   .res 1
 bb_czL:   .res 1
 bb_czH:   .res 1
 bb_cxL:   .res 1
 bb_cxH:   .res 1
-nextw:    .res 1
 lcd_byte:     .res 1
 lcd_b0:       .res 1
 lcd_rofs:     .res 1
@@ -444,7 +441,13 @@ wall_fb_valid:  .res 1
 wall_min_top:   .res 1
 wall_max_bot:   .res 1
 bob_prev_phase: .res 1
-z_litBD:  .res 8        ; 0..3 світло стіни, 4..7 тінь швів у ZP
+DOOR_DETAIL_DEPTH = 48 ; Three cells. Beyond this, the shutter reads better as slats.
+WALL_TONE_BYTES = 12
+z_litBD:  .res WALL_TONE_BYTES ; Four row phases each for face, recess and bevel.
+WALL_RECESS = 12
+WALL_BEVEL  = 5
+TEX_SCHEDULE_BYTES = (VIEW_H + 7) / 8
+tex_schedule: .res TEX_SCHEDULE_BYTES
 strip:    .res VIEW_H   ; 56 байтів вертикальної смуги
 
 .segment "CODE"
@@ -478,6 +481,7 @@ reset:
     stz mid_chord
     stz map_mode
     stz fb_active
+    stz fb_redraw_pending
     lda #$A5
     sta rng_state
     lda #$FF
@@ -545,6 +549,7 @@ start_level:
     stz map_mode
     stz turn_hold
     stz fb_active
+    stz fb_redraw_pending
     lda #$FF
     sta door_anim_x
     ldx #3
@@ -644,8 +649,19 @@ main_loop:
     bra main_loop
 
 @idle_sleep:
+    lda fb_redraw_pending
+    bne @fb_refresh
     jsr wait_tick
     bra main_loop
+
+; No player frame consumed the flight update. Draw it before sleeping.
+@fb_refresh:
+    stz fb_redraw_pending
+    lda map_mode
+    bne :+
+    stz abort_en
+    jsr update_view_sprites_only
+:   jmp main_loop
 
 @wait_for_hold:
     ; Перевірка автоповтору за реальним часом uptime_ticks (0 мс сну!)
@@ -714,7 +730,10 @@ main_loop:
     bra @act
 
 @hold_sleep:
-    jsr wait_tick
+    lda fb_redraw_pending
+    beq :+
+    jmp @fb_refresh
+:   jsr wait_tick
     jsr service_bg
     lda hp
     bne :+
@@ -748,6 +767,9 @@ main_loop:
 :   lda won
     beq :+
     jmp level_cleared
+:   lda fb_redraw_pending
+    beq :+
+    jmp @fb_refresh
 :   jmp main_loop
 
 service_bg:
@@ -1000,8 +1022,7 @@ toggle_weapon:
     sta msg_id
     lda #25
     sta msg_timer
-    lda #1
-    sta hud_dirty
+    ; draw_status detects weapon messages and respects pending dirt.
     jmp update_view_sprites_only
 
 ; Виконати рух/поворот/стрейф із btn (повертає move_did, turn_did)
@@ -1092,7 +1113,14 @@ btn_action:
     bne @fire_pistol    ; Пістолет: нескінченні набої, точний швидкий постріл!
     lda ammo
     bne @fire_sg
-    rts                 ; порожня рушниця: без перемальовки!
+    ; An empty shotgun draws the sidearm and fires on the same input.
+    lda #1
+    sta weapon_id
+    lda #MSG_PISTOL
+    sta msg_id
+    lda #25
+    sta msg_timer
+    bra @fire_pistol
 @fire_sg:
     dec ammo
     stz hit_confirm
@@ -1137,9 +1165,9 @@ btn_action:
     pha
     lda #1
     sta muzzle
-    jsr update_view
+    jsr render_muzzle
     pla
-    jsr pause
+    jsr pause_combat
     stz hit_confirm
     stz puff_on
     ; Фіналізувати всіх ворогів у стані болю (MOBST == 1)
@@ -1174,7 +1202,7 @@ btn_action:
     sta muzzle
     jsr update_view_sprites_only
     lda #6
-    jsr pause
+    jsr pause_combat
 
 @shot_settle:
     ; Фінальний кадр: без повторного raycast'у стін — лише рендер стін + свіжі 2D білборди!
@@ -1569,7 +1597,13 @@ move_along_angle:
     sta ty
     jsr is_walkable
     bcc @try_y
+    ; Inside these margins both corners occupy the already checked cell.
     lda posY_lo
+    cmp #WALL_MARGIN
+    bcc @cx_second
+    cmp #($100 - WALL_MARGIN)
+    bcc @cx_commit
+@cx_second:
     clc
     adc #WALL_MARGIN
     lda posY_hi
@@ -1577,6 +1611,7 @@ move_along_angle:
     sta ty
     jsr is_walkable
     bcc @try_y
+@cx_commit:
     lda candl
     sta posX_lo
     lda candh
@@ -1619,7 +1654,13 @@ move_along_angle:
     sta tx
     jsr is_walkable
     bcc @chk_moved
+    ; Inside these margins both corners occupy the already checked cell.
     lda posX_lo
+    cmp #WALL_MARGIN
+    bcc @cy_second
+    cmp #($100 - WALL_MARGIN)
+    bcc @cy_commit
+@cy_second:
     clc
     adc #WALL_MARGIN
     lda posX_hi
@@ -1627,6 +1668,7 @@ move_along_angle:
     sta tx
     jsr is_walkable
     bcc @chk_moved
+@cy_commit:
     lda candl
     sta posY_lo
     lda candh
@@ -1838,7 +1880,7 @@ show_hurt_flash:
     jsr toggle_pain_border
     jsr lcd_flush
     lda #4
-    jsr pause
+    jsr pause_combat
     jsr toggle_pain_border
     stz hurt_face
     lda #1
@@ -1980,11 +2022,29 @@ update_view_sprites_only:
     jsr draw_status
 .if PROF_EN
     jsr start_prof
-    jsr lcd_flush
+    jsr present_3d_view
     jmp stop_prof_flush
 .else
-    jmp lcd_flush
+    jmp present_3d_view
 .endif
+
+; A complete 3D transfer presents the latest projectile state. Keep the
+; request when progressive refinement aborts during an LCD flush.
+present_3d_view:
+    lda fb_redraw_pending
+    beq @flush
+    lda abort_en
+    beq @presented
+    jsr lcd_flush
+    lda aborted
+    bne @aborted
+    stz fb_redraw_pending
+@aborted:
+    rts
+@presented:
+    stz fb_redraw_pending
+@flush:
+    jmp lcd_flush
 
 save_wall_fb:
     ldx #0
@@ -2578,7 +2638,15 @@ service_fireball:
 @fb_vis:
     lda map_mode
     bne @fb_done
+    lda irq_btn_prev
+    bne @fb_defer
+    lda fifo_rd
+    cmp fifo_wr
+    bne @fb_defer
     jmp update_view_sprites_only
+@fb_defer:
+    lda #1
+    sta fb_redraw_pending
 @fb_done:
     rts
 
@@ -2961,25 +3029,88 @@ mark_seen_tx_ty:
     rts
 
 reveal_around_player:
-    ldx #$FF
-@ry:
-    ldy #$FF
-@rx:
+    ; SEEN has eight bytes per row. Advancing X by eight wraps row 31 to 0.
+    lda posX_hi
+    and #63
+    lsr
+    lsr
+    lsr
+    sta tmp
+    ldy posY_hi
+    dey
+    tya
+    and #31
+    tax
+    lda seen_row_lo,x
+    ora tmp
+    tax
+    lda posX_hi
+    and #7
+    tay
+    lda reveal_masks,y
+    sta cnt
+    cpy #0
+    beq @left
+    cpy #7
+    beq @right
+    ldy #3
+@one_byte:
+    lda SEEN,x
+    ora cnt
+    sta SEEN,x
     txa
     clc
-    adc posY_hi
-    sta ty
-    tya
+    adc #8
+    tax
+    dey
+    bne @one_byte
+    rts
+
+    ; At byte boundaries the third cell resides in a neighboring byte.
+    ; Select a signed byte offset, wrapping within this row at x=0 or 63.
+@left:
+    ldy #$01
+    txa
+    and #7
+    beq @wrap_left
+    lda #$FF
+    bra @neighbor
+@wrap_left:
+    lda #7
+    bra @neighbor
+@right:
+    ldy #$80
+    txa
+    and #7
+    cmp #7
+    beq @wrap_right
+    lda #1
+    bra @neighbor
+@wrap_right:
+    lda #$F9
+@neighbor:
+    sta tmp
+    sty tmp2
+    ldy #3
+@two_bytes:
+    lda SEEN,x
+    ora cnt
+    sta SEEN,x
+    phx
+    txa
     clc
-    adc posX_hi
-    sta tx
-    jsr mark_seen_tx_ty
-    iny
-    cpy #2
-    bne @rx
-    inx
-    cpx #2
-    bne @ry
+    adc tmp
+    tax
+    lda SEEN,x
+    ora tmp2
+    sta SEEN,x
+    plx
+    txa
+    clc
+    adc #8
+    tax
+    dey
+    bne @two_bytes
     rts
 
 ; --- Розпакування 64x32 RLE-рівня + списки WAD-ворогів і предметів за skill --
@@ -3304,6 +3435,19 @@ build_strip_scaler:
     ldy #3
     sta (ptr),y
 @bs_adv:
+    ; Select the schedule byte for this group of eight rows.
+    lda #5
+    ldy tmp2
+    beq :+
+    lda #7
+:   tay
+    txa
+    lsr
+    lsr
+    lsr
+    clc
+    adc #<tex_schedule
+    sta (ptr),y
     clc
     lda ptr
     adc tmp
@@ -3379,7 +3523,7 @@ init_ram_scalers:
     ldy #0
     sta (ptr),y
 
-    ; TEX_SET ($2380): 56 x 17B + 1 = 953B (18 тактів/px)
+    ; TEX_SET overwrites a strip lane using scheduled advances.
     lda #<TEX_SET
     sta ptr
     lda #>TEX_SET
@@ -3392,12 +3536,12 @@ init_ram_scalers:
     sta ptr3
     lda #>TSET_LO
     sta ptr3+1
-    lda #17
+    lda #(tset_row_tpl_end - tset_row_tpl)
     sta tmp
     stz tmp2
     jsr build_strip_scaler
 
-    ; TEX_ORA ($2780): 56 x 19B + 1 = 1065B (21 такт/px)
+    ; TEX_ORA combines a strip lane using the same schedule.
     lda #<TEX_ORA
     sta ptr
     lda #>TEX_ORA
@@ -3410,7 +3554,7 @@ init_ram_scalers:
     sta ptr3
     lda #>TORA_LO
     sta ptr3+1
-    lda #19
+    lda #(tora_row_tpl_end - tora_row_tpl)
     sta tmp
     lda #1
     sta tmp2
@@ -3481,35 +3625,28 @@ fls_row_tpl_end:
 .assert (fls_row_tpl_end - fls_row_tpl) = 5, error, "fls_row_tpl must be 5 bytes"
 
 tset_row_tpl:
-    lda z_litBD,x       ; 0..1  (патч байт 1)
-    sta strip           ; 2..3  (патч байт 3)
-    lda vL              ; 4..5
-    adc vsL             ; 6..7
-    sta vL              ; 8..9
-    bcc :+              ; 10..11
-    iny                 ; 12
-    lda (tex_ptr),y     ; 13..14
-    tax                 ; 15
-    clc                 ; 16
+    lda z_litBD,x
+    sta strip
+    asl tex_schedule
+    bcc :+
+    iny
+    lda (tex_ptr),y
+    tax
 :
 tset_row_tpl_end:
-.assert (tset_row_tpl_end - tset_row_tpl) = 17, error, "tset_row_tpl must be 17 bytes"
-
+.assert (tset_row_tpl_end - tset_row_tpl) = 12, error, "TSET row size"
 tora_row_tpl:
-    lda strip           ; 0..1  (патч байт 1)
-    ora z_litBD,x       ; 2..3  (патч байт 3)
-    sta strip           ; 4..5  (патч байт 5)
-    lda vL              ; 6..7
-    adc vsL             ; 8..9
-    sta vL              ; 10..11
-    bcc :+              ; 12..13
-    iny                 ; 14
-    lda (tex_ptr),y     ; 15..16
-    tax                 ; 17
-    clc                 ; 18
+    lda strip
+    ora z_litBD,x
+    sta strip
+    asl tex_schedule
+    bcc :+
+    iny
+    lda (tex_ptr),y
+    tax
 :
 tora_row_tpl_end:
-.assert (tora_row_tpl_end - tora_row_tpl) = 19, error, "tora_row_tpl must be 19 bytes"
+.assert (tora_row_tpl_end - tora_row_tpl) = 14, error, "TORA row size"
 spr_row_tpl:
     lda (spr_ptr),y     ; 0..1
     beq @sk             ; 2..3
@@ -3693,10 +3830,10 @@ update_view:
     jsr draw_status
 .if PROF_EN
     jsr start_prof
-    jsr lcd_flush
+    jsr present_3d_view
     jmp stop_prof_flush
 .else
-    jmp lcd_flush
+    jmp present_3d_view
 .endif
 @exit_ab_ren:
     stz wall_fb_valid
@@ -4162,7 +4299,7 @@ cast_single_ray:
     bcc :+
     eor #$7F
     inc a
-:   sta tmp
+:   sta tmp2
     tax
     lda dd_lo,x
     sta ddxL
@@ -4234,7 +4371,7 @@ cast_single_ray:
 @y_setup:
     lda #64
     sec
-    sbc tmp
+    sbc tmp2
     tax
     lda dd_lo,x
     sta ddyL
@@ -4653,7 +4790,7 @@ cast_single_ray:
     cmp #115            ; 80 / cos(45°) = 113.1 (FAR_TEX_DOOR = 80)
     bcs @done_ray_notex
 @do_tcol:
-    jsr calc_wall_tcol
+    jsr calc_wall_tcol_known
     ldx cslot
     sta C_TCOL,x
     rts
@@ -4709,22 +4846,26 @@ add_n_dd:
 
 ; Обчислення стовпця текстури з коректним орієнтуванням (EXIT не дзеркалиться!)
 calc_wall_tcol:
+    lda ray_ang
+    jsr calc_ang_quad
+    sta negx
+    txa
+    jsr fold_ang64
+    stx tmp2
+calc_wall_tcol_known:
     lda rdL
     sta m16L
     lda rdH
     sta m16H
-    lda ray_ang
-    jsr calc_ang_quad
-    sta tmp2            ; bit7 = negx, bit6 = negy
     lda side
     bne @ns_u
-    txa
+    lda #64
     sec
-    sbc #64
-    jsr fold_ang64
+    sbc tmp2
+    tax
     lda acos,x
     jsr zp_mul8x16
-    bit tmp2
+    bit negx
     bvs @yadd
     lda posY_lo
     clc
@@ -4741,18 +4882,17 @@ calc_wall_tcol:
     lsr
     sta tmp
     ; На західній грані (negx != 0) перевертаємо u, щоб текст читався зліва направо!
-    bit tmp2
+    bit negx
     bpl @pack_u_ready
     lda tmp
     eor #$0F
     sta tmp
     bra @pack_u_ready
 @ns_u:
-    txa
-    jsr fold_ang64
+    ldx tmp2
     lda acos,x
     jsr zp_mul8x16
-    bit tmp2
+    bit negx
     bmi @xsub
     lda posX_lo
     clc
@@ -4769,7 +4909,7 @@ calc_wall_tcol:
     lsr
     sta tmp
     ; На південній грані (negy == 0, дивимось на +Y) перевертаємо u!
-    bit tmp2
+    bit negx
     bvs @pack_u_ready
     lda tmp
     eor #$0F
@@ -5282,43 +5422,37 @@ render_col_64:
     sta z_litBD+3
 
     ldy CD,x
+    lda tile
+    cmp #T_DOOR
+    beq @door_detail64
     cpy #FAR_TEX
-    bcc @tex64
-    cpy #FAR_TEX_DOOR
-    bcs @chk_far_obj64
-    lda tile
-    cmp #T_DOOR
-    bcs @tex64
-@chk_far_obj64:
-    lda tile
-    cmp #T_DOOR
-    beq @far_door64
+    bcc @goto_tex64
     cmp #T_EXIT
-    beq @far_exit64
-    bra @flat64
+    bne @goto_flat64
+    cpy #FAR_TEX_DOOR
+    bcs @far_exit64
+@goto_tex64:
+    jmp @tex64
+@goto_flat64:
+    jmp @flat64
+@door_detail64:
+    cpy #DOOR_DETAIL_DEPTH
+    bcc @goto_tex64
 @far_door64:
     ldy tmp
     lda col64_mask,y
-    sta z_litBD+0
-    stz z_litBD+1
-    sta z_litBD+2
-    stz z_litBD+3
-    bra @flat64
+    jsr setup_far_door_lit
+    jmp @flat64
 @far_exit64:
     ldy tmp
     lda col64_mask,y
-    pha
-    lda col
-    and #1
-    tay
-    pla
     jsr setup_far_exit_lit
-    bra @flat64
+    jmp @flat64
 @tex64:
-    ; Глибший контраст швів/дверей (gy - 11, затиснуто >= 0)
+    ; Build the shaded recess and a separate bevel from ambient light.
     lda gy
     sec
-    sbc #11
+    sbc #WALL_RECESS
     bcs :+
     lda #0
 :   asl
@@ -5333,18 +5467,31 @@ render_col_64:
     sta z_litBD+6
     lda dith_y3,y
     sta z_litBD+7
+    lda gy
+    sec
+    sbc #WALL_BEVEL
+    bcs :+
+    lda #0
+:   asl
+    asl
+    ora tmp
+    tay
+    lda dith_y0,y
+    sta z_litBD+8
+    lda dith_y1,y
+    sta z_litBD+9
+    lda dith_y2,y
+    sta z_litBD+10
+    lda dith_y3,y
+    sta z_litBD+11
 
     lda col
     beq :+
-    jsr edge_fuse_64_8
+    jsr edge_fuse_64_tex
 :   ldx col
     ldy CD,x
-    lda v0_lo,y
-    sta vL
     lda v0_hi,y
     sta vH
-    lda vstep_lo,y
-    sta vsL
     ldy TCOL,x
     lda tex_col_lo,y
     sta tex_ptr
@@ -5400,7 +5547,7 @@ render_pair_64:
     cmp C_TILE,x
     bne @rp_split_tr
     cmp #T_EXIT
-    beq @rp_split_tr    ; вихід має постовпцевий шаховий фазовий зсув
+    beq @rp_split_tr    ; Preserve the exit sign at full horizontal sampling.
     lda C_SIDE,y
     cmp C_SIDE,x
     bne @rp_split_tr
@@ -5430,10 +5577,10 @@ render_pair_64:
     bra @rp_split
 @rp_chk_door_f:
     lda CD,x
-    cmp #FAR_TEX_DOOR
+    cmp #DOOR_DETAIL_DEPTH
     bcc @rp_tex_pair
     lda CD+1,x
-    cmp #FAR_TEX_DOOR
+    cmp #DOOR_DETAIL_DEPTH
     bcs @rp_merge
     bra @rp_split
 @rp_tex_pair:
@@ -5504,28 +5651,22 @@ render_col_32:
     bcc @tex32
     bra @flat_wall32
 @chk_door_tex32:
+    cmp #T_DOOR
+    bne @exit_detail32
+    cpy #DOOR_DETAIL_DEPTH
+    bcc @tex32
+    bra @far_door32
+@exit_detail32:
     cpy #FAR_TEX_DOOR
     bcc @tex32
-    cmp #T_DOOR
-    beq @far_door32
-    ; T_EXIT
     ldy nib
     lda col32_mask,y
-    pha
-    lda col
-    lsr
-    and #1
-    tay
-    pla
     jsr setup_far_exit_lit
     bra @flat32
 @far_door32:
     ldy nib
     lda col32_mask,y
-    sta z_litBD+0
-    stz z_litBD+1
-    sta z_litBD+2
-    stz z_litBD+3
+    jsr setup_far_door_lit
     bra @flat32
 @flat_wall32:
     lda gy
@@ -5562,7 +5703,7 @@ render_col_32:
     sta z_litBD+3
     lda gy
     sec
-    sbc #11
+    sbc #WALL_RECESS
     bcs :+
     lda #0
 :   asl
@@ -5576,18 +5717,30 @@ render_col_32:
     sta z_litBD+6
     lda dith32_y3,y
     sta z_litBD+7
+    lda gy
+    sec
+    sbc #WALL_BEVEL
+    bcs :+
+    lda #0
+:   asl
+    ora nib
+    tay
+    lda dith32_y0,y
+    sta z_litBD+8
+    lda dith32_y1,y
+    sta z_litBD+9
+    lda dith32_y2,y
+    sta z_litBD+10
+    lda dith32_y3,y
+    sta z_litBD+11
 
     lda col
     beq :+
-    jsr edge_fuse_32_8
+    jsr edge_fuse_32_tex
 :   ldx col
     ldy CD,x
-    lda v0_lo,y
-    sta vL
     lda v0_hi,y
     sta vH
-    lda vstep_lo,y
-    sta vsL
     ldy TCOL,x
     lda tex_col_lo,y
     sta tex_ptr
@@ -5654,7 +5807,7 @@ edge_fuse_64_4:
     lda jamb64_inv,y
     bra apply_edge_zlit4_and
 
-edge_fuse_64_8:
+edge_fuse_64_tex:
     ldx cslot
     txa
     dec a
@@ -5670,13 +5823,13 @@ edge_fuse_64_8:
     cmp #6
     bcc @ef64_b8
     lda left_px_inv,y
-    bra apply_edge_zlit8_and
+    bra apply_edge_zlit_tex_and
 @ef64_b8:
     lda left_px_pos,y
-    bra apply_edge_zlit8_ora
+    bra apply_edge_zlit_tex_ora
 @ef64_j8:
     lda jamb64_inv,y
-    bra apply_edge_zlit8_and
+    bra apply_edge_zlit_tex_and
 
 edge_fuse_32_4:
     jsr check_wall_edge_32
@@ -5696,7 +5849,7 @@ edge_fuse_32_4:
     lda jamb32_inv,y
     bra apply_edge_zlit4_and
 
-edge_fuse_32_8:
+edge_fuse_32_tex:
     jsr check_wall_edge_32
     beq _ef_dn
     ldy nib
@@ -5706,19 +5859,19 @@ edge_fuse_32_8:
     cmp #6
     bcc @ef32_b8
     lda left_px32_inv,y
-    bra apply_edge_zlit8_and
+    bra apply_edge_zlit_tex_and
 @ef32_b8:
     lda left_px32_pos,y
-    bra apply_edge_zlit8_ora
+    bra apply_edge_zlit_tex_ora
 @ef32_j8:
     lda jamb32_inv,y
-    bra apply_edge_zlit8_and
+    bra apply_edge_zlit_tex_and
 
 apply_edge_zlit4_and:
     ldx #3
     bra _ae_and
-apply_edge_zlit8_and:
-    ldx #7
+apply_edge_zlit_tex_and:
+    ldx #11
 _ae_and:
     tay
     and z_litBD,x
@@ -5732,8 +5885,8 @@ _ef_dn:
 apply_edge_zlit4_ora:
     ldx #3
     bra _ae_ora
-apply_edge_zlit8_ora:
-    ldx #7
+apply_edge_zlit_tex_ora:
+    ldx #11
 _ae_ora:
     tay
     ora z_litBD,x
@@ -5796,33 +5949,57 @@ boost_door_light:
 @bdl_done:
     rts
 
-setup_far_exit_lit:
-    sta tmp2
-    lda uptime_ticks
-    lsr
-    lsr
-    lsr
-    lsr
-    and #1
-    sty cnt
-    eor cnt
-    bne @ex_p1
-    lda tmp2
+; Alternate solid shutter slats and open rows beyond the texture cutoff.
+setup_far_door_lit:
     sta z_litBD+0
-    sta z_litBD+1
-    stz z_litBD+2
+    stz z_litBD+1
+    sta z_litBD+2
     stz z_litBD+3
     rts
-@ex_p1:
-    stz z_litBD+0
-    stz z_litBD+1
-    lda tmp2
+
+; Keep the distant extraction marker solid and independent of timer phase.
+setup_far_exit_lit:
+    sta z_litBD+0
+    sta z_litBD+1
     sta z_litBD+2
     sta z_litBD+3
     rts
 
-; --- Одноразовий виклик безмаскового TEX_SET (18 cyc/px) або TEX_ORA (21 cyc/px)! -
+; Each plane supplies up to eight carry decisions for one depth.
+load_tex_schedule:
+.repeat TEX_SCHEDULE_BYTES, plane
+    lda texture_carries + plane * FAR_TEX_DOOR,y
+    sta tex_schedule + plane
+.endrepeat
+    rts
+
+; The regular wall columns take TOP and BOT directly from the CD tables.
+; recast_center can update depth for aiming without reprojecting its span.
+; Door animation has its own clipped scaler.
 run_tex_scaler:
+    ldx col
+    ldy CD,x
+    cpx #CENTER
+    beq @generic
+    cpy #COMPILED_WALL_DEPTHS
+    bcs @generic
+    lda use_set
+    beq @try_ora
+    lda compiled_set_hi,y
+    beq @generic
+    sta zp_jmp+2
+    lda compiled_set_lo,y
+    bra @compiled
+@try_ora:
+    lda compiled_ora_hi,y
+    beq @generic
+    sta zp_jmp+2
+    lda compiled_ora_lo,y
+@compiled:
+    sta zp_jmp+1
+    jmp zp_jmp
+@generic:
+    jsr load_tex_schedule
     ldy bot_y
     lda use_set
     beq @tex_ora
@@ -5843,7 +6020,6 @@ run_tex_scaler:
     ldy vH
     lda (tex_ptr),y
     tax
-    clc
     jsr zp_jmp
     lda bot_y
     cmp #VIEW_H
@@ -5870,7 +6046,6 @@ run_tex_scaler:
     ldy vH
     lda (tex_ptr),y
     tax
-    clc
     jsr zp_jmp
     lda bot_y
     cmp #VIEW_H
@@ -6389,10 +6564,16 @@ draw_rising_door:
     jsr load_dith_y0
     lda gy
     sec
-    sbc #11
+    sbc #WALL_RECESS
     bcs :+
     lda #0
 :   jsr load_dith_y4
+    lda gy
+    sec
+    sbc #WALL_BEVEL
+    bcs :+
+    lda #0
+:   jsr load_dith_y8
 
     ; Маска 2px стовпця у FB
     lda tmp
@@ -6443,7 +6624,7 @@ draw_rising_door:
     cmp bot_y
     beq @drd_lip        ; останній рядок засувки — темна кромка!
     lda (tex_ptr),y
-    sta tmp2            ; 0 (білий) або 4 (темний)
+    sta tmp2            ; Texture tone selects one bank of four row phases.
     lda y_cur
     and #3
     clc
@@ -7194,8 +7375,7 @@ draw_weapon:
     jsr blit_ora
     jmp @post_flash
 @sg_idle:
-    lda #0
-    jsr blit_weap_idx
+    jsr blit_idle_shotgun
     jmp @cross
 @sg_pump:
     lda #2
@@ -7205,8 +7385,7 @@ draw_weapon:
 @draw_pistol:
     lda muzzle
     bne @pistol_recoil
-    lda #3
-    jsr blit_weap_idx
+    jsr blit_idle_pistol
     jmp @cross
 @pistol_recoil:
     lda #4
@@ -7216,7 +7395,7 @@ draw_weapon:
     sta ptr
     lda #>pflash_pic
     sta ptr+1
-    lda #39
+    lda #36
     sta gy
     lda #pflash_ROWS
     sta cnt
@@ -7439,7 +7618,7 @@ blit_weap_idx:
     bne @row
     rts
 
-; Вхід: A = світло (0..16), tmp = col & 3. Заповнює z_litBD+0..3 або +4..7 (зберігає X)
+; A is the light level (0..16), tmp is the column phase. Preserve X.
 load_dith_y0:
     asl
     asl
@@ -7467,6 +7646,21 @@ load_dith_y4:
     sta z_litBD+6
     lda dith_y3,y
     sta z_litBD+7
+    rts
+
+load_dith_y8:
+    asl
+    asl
+    ora tmp
+    tay
+    lda dith_y0,y
+    sta z_litBD+8
+    lda dith_y1,y
+    sta z_litBD+9
+    lda dith_y2,y
+    sta z_litBD+10
+    lda dith_y3,y
+    sta z_litBD+11
     rts
 
 add_ptr2_16:
@@ -7583,14 +7777,18 @@ draw_status:
     bne @redraw
     lda msg_id
     cmp prev_msg
-    bne @redraw
+    bne @message_changed
     lda weapon_id
     cmp prev_weap
     bne @redraw
     lda tmp
     cmp prev_compass
-    bne @redraw
+    bne @compass_changed
     rts
+@compass_changed:
+    jmp draw_status_compass
+@message_changed:
+    jmp draw_status_weapon_message
 
 @redraw:
     stz hud_dirty
@@ -7988,6 +8186,15 @@ unpack_spr_col_do:
 
 show_title_screen:
     jsr draw_logo_banner
+    lda #<title_panel_pb
+    sta ptr
+    lda #>title_panel_pb
+    sta ptr+1
+    lda #<(FB + 19 * 16)
+    sta ptr2
+    lda #>(FB + 19 * 16)
+    sta ptr2+1
+    jsr unpack_packbits_to_ptr2
     lda #19
     sta gy
     jsr draw_center_demon_icon
@@ -8127,11 +8334,14 @@ screen_melt:
 
 show_level_intro:
     jsr draw_logo_banner
-    lda #28
-    sta gy
-    lda #9
-    sta nib
     ldx level
+    lda #28
+    cpx #0
+    bne :+
+    lda #20
+:   sta gy
+    lda lvl_str_x,x
+    sta nib
     lda lvl_str_lo,x
     sta ptr3
     lda lvl_str_hi,x
@@ -8139,7 +8349,11 @@ show_level_intro:
     jsr draw_font_str
 
     lda #46
-    sta gy
+    ldx level
+    bne :+
+    jsr draw_first_level_controls
+    lda #58
+:   sta gy
     lda #10
     sta nib
     lda #<gstr_press
@@ -9147,10 +9361,20 @@ lcd_flush:
     stz yy
     stz lcd_rofs
 @drow_lp:
-    jsr check_refine_abort
-    bcc :+
+    lda abort_en
+    beq @row_ready
+    lda fifo_wr
+    cmp fifo_rd
+    bne @row_abort
+    lda irq_btn_prev
+    beq @row_ready
+@row_abort:
+    lda #1
+    sta aborted
+    sec
     rts
-:   ldx yy
+@row_ready:
+    ldx yy
     lda ROWDIRT,x
     beq @do_bot
     stz ROWDIRT,x
@@ -9235,6 +9459,38 @@ pause:
     jsr wait_tick
     dec cnt
     bne @w
+    rts
+
+; The pose has already reached the LCD. Two wakeups give it a full tick.
+; Peek at the oldest request without consuming it or changing chord order.
+; A buffered shot keeps its usual weapon cadence.
+pause_combat:
+    sta cnt
+    jsr wait_tick
+    dec cnt
+    beq @done
+@wait:
+    jsr wait_tick
+    dec cnt
+    beq @done
+    ldx fifo_rd
+    cpx fifo_wr
+    beq @held
+    lda btn_fifo,x
+    cmp #BTN_MID
+    beq @wait
+    rts
+@held:
+    lda irq_btn_prev
+    bit #BTN_MID
+    beq @arrows
+    and #(BTN_LEFT | BTN_RIGHT)
+    bra @held_motion
+@arrows:
+    and #(BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT)
+@held_motion:
+    beq @wait
+@done:
     rts
 
 irq:
@@ -9382,6 +9638,7 @@ push_fifo_a:
 .include "doom_data.inc"
 .segment "RODATA"
 
+reveal_masks: .byte $C0, $E0, $70, $38, $1C, $0E, $07, $03
 bitmask8: .byte $80, $40, $20, $10, $08, $04, $02, $01
 
 msg_med_txt:     .byte CH_PLUS, 2, 5, CH_H, CH_P, $FF
@@ -9422,8 +9679,8 @@ weap_desc:
     .byte <gun_pic,      >gun_pic,      <gun_imask,      >gun_imask,      6, gun_ROWS,      5, VIEW_H - gun_ROWS
     .byte <gun_pic,      >gun_pic,      <gun_imask,      >gun_imask,      6, gun_ROWS - 5,  5, VIEW_H - gun_ROWS + 5
     .byte <gun_pump_pic, >gun_pump_pic, <gun_pump_imask, >gun_pump_imask, 6, gun_pump_ROWS, 5, VIEW_H - gun_pump_ROWS
-    .byte <pistol_pic,   >pistol_pic,   <pistol_imask,   >pistol_imask,   2, pistol_ROWS,   7, VIEW_H - pistol_ROWS
-    .byte <pistol_pic,   >pistol_pic,   <pistol_imask,   >pistol_imask,   2, pistol_ROWS-3, 7, VIEW_H - pistol_ROWS + 3
+    .byte <pistol_pic,   >pistol_pic,   <pistol_imask,   >pistol_imask,   4, pistol_ROWS,   6, VIEW_H - pistol_ROWS
+    .byte <pistol_pic,   >pistol_pic,   <pistol_imask,   >pistol_imask,   4, pistol_ROWS-3, 6, VIEW_H - pistol_ROWS + 3
 
 mob_spr_map:   .byte 0, 4, 5           ; 0=Pinky(0), 1=Zombie(4), 2=Imp(5)
 mob_init_hp:   .byte 3, 1, 2           ; Pinky=3HP, Zombie=1HP, Imp=2HP
@@ -9431,6 +9688,183 @@ skill_bit:     .byte 1, 2, 4           ; WAD thing skill flags: bit0=Easy, bit1=
 skill_mob_int: .byte 125, 100, 75      ; 2.5s / 2.0s / 1.5s інтервал ворогів
 glide_dhi:     .byte $FF, $00, $00, $00, $00, $01, $01
 glide_lo:      .byte $C0, $00, $40, $80, $C0, $00, $40
+
+EMIT_TEXTURE_CARRIES
+
+.segment "CODE"
+; All other HUD fields match their snapshots. Keep the existing row flags
+; so a pending HUD transfer has the same coverage as a full redraw.
+draw_status_compass:
+    ; IRQ can expire a grin before the foreground clears face_dir.
+    lda face_dir
+    cmp #6
+    beq @redraw
+    lda hurt_face
+    ora grin_timer
+    bne @redraw
+    lda tmp
+    sta prev_compass
+    tax
+    lda #VIEW_H + 2
+    sta gy
+    lda #26
+    sta nib
+    jsr mark_status_rows
+    lda compass_ch,x
+    jmp put_char
+@redraw:
+    jmp force_status_redraw
+
+; The weapon message owns the whole middle field. Reuse the other fields
+; only when their snapshots match and the portrait has no timed state.
+draw_status_weapon_message:
+    lda tmp
+    cmp prev_compass
+    bne force_status_redraw
+    lda face_dir
+    cmp #6
+    beq force_status_redraw
+    lda hurt_face
+    ora grin_timer
+    bne force_status_redraw
+    ldx weapon_id
+    cpx prev_weap
+    beq force_status_redraw
+    lda msg_id
+    sec
+    sbc #MSG_SHOTGUN
+    cmp #2
+    bcs force_status_redraw
+    sta tmp2
+    cpx tmp2
+    bne force_status_redraw
+    stx prev_weap
+    ldx msg_id
+    stx prev_msg
+    dex
+    lda msg_str_lo,x
+    sta ptr3
+    lda msg_str_hi,x
+    sta ptr3+1
+    ldx #5
+@clear:
+.repeat 5, row
+    stz FB + (VIEW_H + 2 + row) * 16 + 7,x
+.endrepeat
+    dex
+    bpl @clear
+    lda #14
+    sta nib
+    lda #VIEW_H + 2
+    sta gy
+    jsr mark_status_rows
+    jmp draw_font_str
+
+force_status_redraw:
+    lda #1
+    sta hud_dirty
+    jmp draw_status
+
+mark_status_rows:
+    ldy #7
+    lda #1
+@mark:
+    sta ROWDIRT + VIEW_H,y
+    dey
+    bpl @mark
+    rts
+
+; Pose 1 never overwrites WALL_FB or its bounds. Keep the ambient snapshot
+; across the flash only when the full projection still describes this view.
+render_muzzle:
+    lda wall_fb_valid
+    beq @cold
+    lda cache_valid
+    beq @cold
+    lda p_angle
+    cmp cache_ang
+    bne @cold
+    lda abort_en
+    ora exit_flipped
+    ora door_anim_step
+    ora grin_timer
+    bne @cold
+
+    jsr update_view
+
+    ; Awake actors can bob between ticks. Also keep the full pump path
+    ; when finalizing pain could expose one of them in the next projection.
+    ldy vis_cnt
+    cpy #MAX_VIS
+    bcs @done
+@visible:
+    dey
+    bmi @pain
+    lda VIS_TYPE,y
+    bmi @done
+    bra @visible
+@pain:
+    ldx mob_count
+@next_mob:
+    dex
+    bmi @keep
+    lda MOBST,x
+    cmp #1
+    bne @next_mob
+    lda MOBHP,x
+    bne @done
+    bra @next_mob
+@keep:
+    lda #1
+    sta wall_fb_valid
+@done:
+    rts
+@cold:
+    jmp update_view
+
+; Draw the physical button guide on the first map's existing intro.
+draw_first_level_controls:
+    ldx #0
+@line:
+    lda first_controls,x
+    sta gy
+    lda first_controls+1,x
+    sta nib
+    lda first_controls+2,x
+    sta ptr3
+    lda first_controls+3,x
+    sta ptr3+1
+    phx
+    jsr draw_font_str
+    plx
+    inx
+    inx
+    inx
+    inx
+    cpx #(first_controls_end - first_controls)
+    bne @line
+    rts
+
+first_controls:
+    .byte 28, 4, <first_move, >first_move
+    .byte 35, 5, <first_action, >first_action
+    .byte 42, 2, <first_chords, >first_chords
+    .byte 49, 5, <first_strafe, >first_strafe
+first_controls_end:
+first_move:  ; UP/DOWN MOVE   L/R TURN
+    .byte CH_U, CH_P, CH_SLASH, CH_D, CH_O, CH_W, CH_N, CH_SPC, CH_M, CH_O, CH_V, CH_E
+    .byte CH_SPC, CH_SPC, CH_SPC, CH_L, CH_SLASH, CH_R, CH_SPC, CH_T, CH_U, CH_R, CH_N, $FF
+first_action:  ; TAP MIDDLE TO FIRE/USE
+    .byte CH_T, CH_A, CH_P, CH_SPC, CH_M, CH_I, CH_D, CH_D, CH_L, CH_E, CH_SPC, CH_T, CH_O
+    .byte CH_SPC, CH_F, CH_I, CH_R, CH_E, CH_SLASH, CH_U, CH_S, CH_E, $FF
+first_chords:  ; MID+UP WEAPON   MID+DOWN MAP
+    .byte CH_M, CH_I, CH_D, CH_PLUS, CH_U, CH_P, CH_SPC, CH_W, CH_E, CH_A, CH_P, CH_O, CH_N
+    .byte CH_SPC, CH_SPC, CH_SPC, CH_M, CH_I, CH_D, CH_PLUS, CH_D, CH_O, CH_W, CH_N, CH_SPC, CH_M, CH_A, CH_P, $FF
+first_strafe:  ; MID+LEFT/RIGHT STRAFE
+    .byte CH_M, CH_I, CH_D, CH_PLUS, CH_L, CH_E, CH_F, CH_T, CH_SLASH, CH_R, CH_I, CH_G, CH_H
+    .byte CH_T, CH_SPC, CH_S, CH_T, CH_R, CH_A, CH_F, CH_E, $FF
+
+EMIT_COMPILED_WALL_SPANS
 
 .segment "VECTORS"
     .word nmi, reset, irq

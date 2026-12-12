@@ -1,8 +1,12 @@
 #include <SDL.h>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iostream>
+#include "debugger.hpp"
 #include "vrEmu6502.h"
 #include "vrEmu6522.h"
 #include "St7920Emulator.hpp"
@@ -32,6 +36,7 @@ static bool quitRequested = false;
 static int exitCode = 0;
 static uint64_t cycles = 0;
 static double clockHz = 1000000.0;
+static bool debugMode = false;
 
 // ST7920 hardware timing & readback state (40 ms wake-up, 72 us exec, 1600 us clear)
 static uint64_t lcdReadyCycle = 0;
@@ -42,6 +47,7 @@ static uint8_t lcdAc = 0, lcdHalf = 0, lcdGdY = 0, lcdGdX = 0, lcdReadLatch = 0;
 static uint8_t lcdDdram[64];
 static uint8_t lcdGdram[1024];
 static unsigned lcdEarly = 0, lcdTooFast = 0;
+static uint64_t lcdCmds = 0, lcdData = 0;
 
 static uint64_t usToCycles(uint64_t us) {
     uint64_t c = (uint64_t)((double)us * clockHz / 1000000.0);
@@ -88,6 +94,9 @@ static void lcdReset() {
 static void lcdWrite(bool rs, uint8_t d) {
     if (cycles < lcdReadyCycle) { ++lcdEarly; return; }
     if (cycles < lcdBusyCycle)  { ++lcdTooFast; return; }
+
+    if (rs) ++lcdData;
+    else ++lcdCmds;
 
     bool isClear = (!rs && !lcdExtended && d == 0x01);
     lcdBusyCycle = cycles + usToCycles(isClear ? 1600 : 72);
@@ -192,20 +201,24 @@ static void viaWrite(uint8_t reg, uint8_t v) {
 }
 
 static uint8_t memRead(uint16_t a, bool isDbg) {
+    uint8_t value;
     if ((a & 0xE000) == VIA_BASE) {
         if (isDbg) return 0xFF;                     // debugger peeks must not touch the VIA
-        return viaRead(a & 0x0F);
-    }
-    if (a >= 0x8000) return rom[a - 0x8000];
-    if (a < 0x4000) return ram[a];
-    return (uint8_t)(rand() & 0xFF);                // $4000-$5FFF: U1 OE (A14) high, floating bus
+        value = viaRead(a & 0x0F);
+    } else if (a >= 0x8000) value = rom[a - 0x8000];
+    else if (a < 0x4000) value = ram[a];
+    else value = (uint8_t)(rand() & 0xFF);           // $4000-$5FFF: U1 OE (A14) high, floating bus
+    if (debugMode && !isDbg) debugBusAccess(false, a, value);
+    return value;
 }
 
 static void memWrite(uint16_t a, uint8_t v) {
+    if (debugMode) debugBusAccess(true, a, v);
     if ((a & 0xE000) == VIA_BASE) { viaWrite(a & 0x0F, v); return; }
     if (a >= 0x8000) return;                        // ROM: writes ignored
-    if (a == 0x5000) { printf("DBG %02X\n", v); fflush(stdout); }
-    else if (a == 0x5001) { putchar(v); fflush(stdout); }
+    FILE *log = debugMode ? stderr : stdout;
+    if (a == 0x5000) { fprintf(log, "DBG %02X\n", v); fflush(log); }
+    else if (a == 0x5001) { fputc(v, log); fflush(log); }
     else if (a == 0x5002) { exitCode = v; quitRequested = true; }
     if (a < 0x4000) ram[a] = v;
 }
@@ -225,11 +238,25 @@ static void resetSystem() {
     vrEmu6502Reset(cpu);                            // U2 RES tied to RESET line
 }
 
-static void step() {
-    vrEmu6502Tick(cpu);
+static void advancePeripherals() {
     vrEmu6522Tick(via);
     updateIrq();
     ++cycles;
+}
+
+static void step() {
+    vrEmu6502Tick(cpu);
+    advancePeripherals();
+}
+
+static vrEmu6502TickEvent debugStep() {
+    auto event = vrEmu6502TickObserved(cpu);
+    advancePeripherals();
+    return event;
+}
+
+static bool lcdPixel(unsigned index) {
+    return pixels[index] == LCD_FG;
 }
 
 // ======================= Display =======================
@@ -273,6 +300,7 @@ static void render(SDL_Renderer *r, SDL_Texture *tex) {
 // ======================= main =======================
 int main(int argc, char **argv) {
     const char *path = "rom.bin";
+    const char *script = nullptr;
     unsigned loadAddr = 0x8000;
     double hz = 1000000.0;
     bool headless = false;
@@ -283,8 +311,29 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--hz") && i + 1 < argc)     hz = atof(argv[++i]);
         else if (!strcmp(argv[i], "--headless"))               headless = true;
         else if (!strcmp(argv[i], "--max-cycles") && i + 1 < argc) maxCycles = strtoull(argv[++i], nullptr, 10);
+        else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
+        else if (!strcmp(argv[i], "--help")) {
+            puts("sim [--addr HEX] [--hz HZ] [--headless [--max-cycles COUNT] [--script FILE|-]] [ROM]");
+            return 0;
+        }
+        else if (argv[i][0] == '-') { fprintf(stderr, "invalid option: %s\n", argv[i]); return 2; }
         else path = argv[i];
     }
+
+    if (!std::isfinite(hz) || hz <= 0 || hz > 1000000000.0) {
+        fputs("invalid CPU clock\n", stderr);
+        return 2;
+    }
+    if (script && (!headless || maxCycles == 0 || maxCycles > 1000000000ULL)) {
+        fputs("--script requires --headless and a cycle limit from 1 to 1000000000\n", stderr);
+        return 2;
+    }
+    std::ifstream scriptFile;
+    if (script && strcmp(script, "-") != 0) {
+        scriptFile.open(script);
+        if (!scriptFile) { fprintf(stderr, "can't open script %s\n", script); return 2; }
+    }
+    debugMode = script != nullptr;
 
     FILE *f = fopen(path, "rb");
     if (!f) { printf("can't open %s\n", path); return 1; }
@@ -297,10 +346,11 @@ int main(int argc, char **argv) {
     }
     memset(rom, 0xEA, sizeof rom);
     memcpy(rom + (loadAddr - 0x8000), buf, n);
-    printf("loaded %zu bytes at $%04X, reset vector = $%02X%02X\n",
+    fprintf(debugMode ? stderr : stdout, "loaded %zu bytes at $%04X, reset vector = $%02X%02X\n",
            n, loadAddr, rom[0x7FFD], rom[0x7FFC]);
 
     clockHz = hz;
+    if (debugMode) srand(1);                        // reproducible script power-on on this C runtime
     for (auto &b : ram) b = (uint8_t)(rand() & 0xFF);       // HM62256BLP power-on random state
     for (auto &b : lcdGdram) b = (uint8_t)(rand() & 0xFF);  // ST7920 GDRAM power-on random state
 
@@ -309,6 +359,18 @@ int main(int argc, char **argv) {
     resetSystem();
 
     const int cyclesPerFrame = (int)(hz / 60.0);
+
+    if (script) {
+        // Seed unspecified CPU registers for tests without changing normal boot or warm reset.
+        vrEmu6502DebugState(cpu, vrEmu6502GetPC(cpu), 0, 0, 0, FlagI, 0xFD);
+        const DebugBoard board{cpu, via, ram, rom, buttons, cycles, quitRequested, exitCode,
+                               outA, outB, ddrA, ddrB, lcdEarly, lcdTooFast, lcdCmds, lcdData,
+                               lcdReadyCycle, lcdBusyCycle, debugStep, resetSystem, lcdPixel};
+        int result = runDebugScript(board, scriptFile.is_open() ? scriptFile : std::cin, maxCycles);
+        vrEmu6502Destroy(cpu);
+        vrEmu6522Destroy(via);
+        return result;
+    }
 
     if (headless) {
         while (!quitRequested && cycles < maxCycles) step();

@@ -168,6 +168,17 @@ VR_EMU_6502_DLLEXPORT void vrEmu6502Reset(VrEmu6502* vr6502);
  */
 VR_EMU_6502_DLLEXPORT void vrEmu6502Tick(VrEmu6502* vr6502);
 
+/* Debugger observation of the same clock tick, with no extra bus reads. */
+typedef enum {
+  TickWait, TickInstruction, TickInterrupt
+} vrEmu6502TickEvent;
+
+VR_EMU_6502_DLLEXPORT vrEmu6502TickEvent vrEmu6502TickObserved(VrEmu6502* vr6502);
+
+/* Set up a controlled test at an instruction boundary. IRQ pins are retained. */
+VR_EMU_6502_DLLEXPORT void vrEmu6502DebugState(VrEmu6502* vr6502, uint16_t pc,
+    uint8_t a, uint8_t x, uint8_t y, uint8_t flags, uint8_t sp);
+
 /* ------------------------------------------------------------------
  *
  * a single instruction cycle

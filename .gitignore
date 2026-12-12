@@ -1,3 +1,14 @@
 *.o
 rom.bin
 __pycache__/
+
+# Local Codex workflow and verification artifacts
+/.agents/
+/.codex/
+/AGENTS.md
+/docs/
+/tests/
+/tools/
+/emulator_c/debugger.cpp
+/emulator_c/debugger.hpp
+/01_blink.bin

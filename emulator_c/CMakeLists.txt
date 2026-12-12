@@ -17,6 +17,7 @@ find_package(SDL2 REQUIRED)
 # ---- main simulator ----
 add_executable(sim
     main.cpp
+    debugger.cpp
     ${ST7920_SOURCES}
 )
 target_compile_options(sim PRIVATE -Wall -Wextra)

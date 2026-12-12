@@ -323,9 +323,16 @@ static void beginInterrupt(VrEmu6502* vr6502, uint16_t addr)
  *
  * a single clock tick
  */
-VR_EMU_6502_DLLEXPORT void __time_critical_func(vrEmu6502Tick)(VrEmu6502* vr6502)
+static inline vrEmu6502TickEvent tickObserved(VrEmu6502* vr6502)
 {
-  if (vr6502->stp) return;
+  if (vr6502->stp)
+  {
+    /* Retire the rest of STP's countdown without fetching another opcode. */
+    if (vr6502->step) --vr6502->step;
+    return TickWait;
+  }
+
+  vrEmu6502TickEvent event = TickWait;
 
   if (vr6502->step == 0)
   {
@@ -338,7 +345,7 @@ VR_EMU_6502_DLLEXPORT void __time_critical_func(vrEmu6502Tick)(VrEmu6502* vr6502
         vr6502->wai = false;
         vr6502->nmiPin = IntCleared;
         beginInterrupt(vr6502, NMI_VEC);
-        return;
+        return TickInterrupt;
       }
 
       /* check INT */
@@ -348,7 +355,7 @@ VR_EMU_6502_DLLEXPORT void __time_critical_func(vrEmu6502Tick)(VrEmu6502* vr6502
         if (!testBit(vr6502, FlagI))
         {
           beginInterrupt(vr6502, INT_VEC);
-          return;
+          return TickInterrupt;
         }
       }
     }
@@ -366,10 +373,36 @@ VR_EMU_6502_DLLEXPORT void __time_critical_func(vrEmu6502Tick)(VrEmu6502* vr6502
 
       /* execute the instruction */
       opcode->instruction(vr6502, opcode->addrMode);
+      event = TickInstruction;
     }
   }
 
   if (vr6502->step) --vr6502->step;
+  return event;
+}
+
+VR_EMU_6502_DLLEXPORT void __time_critical_func(vrEmu6502Tick)(VrEmu6502* vr6502)
+{
+  tickObserved(vr6502);
+}
+
+VR_EMU_6502_DLLEXPORT vrEmu6502TickEvent vrEmu6502TickObserved(VrEmu6502* vr6502)
+{
+  return tickObserved(vr6502);
+}
+
+VR_EMU_6502_DLLEXPORT void vrEmu6502DebugState(VrEmu6502* vr6502, uint16_t pc,
+    uint8_t a, uint8_t x, uint8_t y, uint8_t flags, uint8_t sp)
+{
+  vrEmu6502SetPC(vr6502, pc);
+  vr6502->ac = a;
+  vr6502->ix = x;
+  vr6502->iy = y;
+  vr6502->flags = flags | FlagB | FlagU;
+  vr6502->sp = sp;
+  vr6502->currentOpcode = 0;
+  vr6502->wai = false;
+  vr6502->stp = false;
 }
 
 /* ------------------------------------------------------------------
