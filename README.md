@@ -45,48 +45,64 @@ ld65 -C emulator_c/rom.cfg doom.o -o rom.bin
 
 ---
 
-## Прошивка ROM (`AT28C256`) та запуск на реальній платі (`XGecu Pro T48`)
+## Flashing the ROM (`AT28C256`) and running on the real board (`XGecu Pro T48`)
 
-### 1. Підготовка та ПЗ для програматора
-- **Програматор:** XGecu Pro T48 (`TL866-3G`)
-- **ROM:** `AT28C256-15PU` (DIP-28, 32 KB, 150 нс)
-- **Офіційне ПЗ (Xgpro для Windows) та інструкції:** [xgecu.com/en](http://www.xgecu.com/en/)
-- **Порада щодо живлення:** підключайте T48 напряму в USB-порт материнської плати (без пасивних USB-хабів і довгих подовжувачів), щоб уникнути помилок *Over-Current* під час запису паралельної EEPROM.
+> **Hardware status:** see [`hardware/STATUS.md`](hardware/STATUS.md) for what has been built, measured, and verified, the modifications on our board, and the open issues.
 
-### 2. Як прошити `AT28C256` у Xgpro
-1. **Вибір мікросхеми:** у Xgpro натисніть **Select IC** → знайдіть **`AT28C256`** (Atmel / Microchip) → оберіть **`AT28C256 @DIP28`**.
-2. **Встановлення в ZIF-40 сокет (без перехідника):**
-   - Підніміть важіль ZIF-панельки.
-   - Вставте мікросхему **вирівняною по нижньому краю** ZIF-40 (ближче до важеля фіксатора), **ключем (виїмкою) вгору**.
-   - Опустіть важіль і звіртеся з кнопкою **View Adapter / Pinout** у Xgpro.
-3. **Завантаження прошивки:** натисніть **Load** → оберіть потрібний `.bin` із папки `flash_ready/` (формат **Binary**, `Load Address: 00000`, розмір файлу має бути рівно **32 768 байт**).
-4. **Опції та запис:**
-   - Залиште увімкненими **Pin Detect** і **Verify**.
-   - **Не вмикайте** захист після запису (*Protect after programming* / *SDP*), щоб чіп можна було вільно перезаписувати.
-   - Натисніть **Program** (`PROG.`) і дочекайтесь `Programming and Verification OK`.
+### 1. Programmer and software
+- **Programmer:** XGecu Pro T48 (`TL866-3G`)
+- **ROM:** `AT28C256-15PU` (DIP-28, 32 KB, 150 ns)
+- **Official software (Xgpro for Windows) and docs:** [xgecu.com/en](http://www.xgecu.com/en/)
+- **Power tip:** plug the T48 directly into a USB port on the motherboard (no passive hubs or long extension cables). This avoids *Over-Current* errors while writing the parallel EEPROM.
 
-### 3. Порядок «0-го прогону» (поетапна перевірка плати)
-Усі готові 32 KB файли зібрані в папці `flash_ready/`:
+### 2. Flashing the `AT28C256` in Xgpro
+1. **Select the chip:** in Xgpro click **Select IC**, search for **`AT28C256`** (Atmel / Microchip), and choose **`AT28C256 @DIP28`**.
+2. **Insert it into the ZIF-40 socket (no adapter):**
+   - Lift the ZIF lever.
+   - Seat the chip **flush with the bottom edge** of the ZIF-40 (closest to the lever), **notch facing up**.
+   - Close the lever and compare with **View Adapter / Pinout** in Xgpro.
+3. **Load the firmware:** click **Load**, then pick a `.bin` from `flash_ready/`. Use format **Binary** and `Load Address: 00000`. The file must be exactly **32,768 bytes**.
+   - Each test ROM below lists its expected **Checksum**. Compare it with the one Xgpro shows.
+4. **Options and programming:**
+   - Keep **Pin Detect** and **Verify** enabled.
+   - **Do not** enable protection after programming (*Protect after programming* / *SDP*), so the chip can be rewritten.
+   - Click **Program** (`PROG.`) and wait for `Programming and Verification OK`.
+   - If Verify suddenly fails on a chip that used to program fine, the chip is probably write-protected. Run **Erase**, then **Blank Check**, then program again.
+   - **Never put a chip that failed Verify into the board.**
 
-| Крок | Файл | RESET-вектор | Що перевіряє |
+### 3. "Zero run" order (step-by-step board check)
+All ready-to-flash 32 KB images are in `flash_ready/`. The `00x` test ROMs are built from `hardware/test_roms/`; rebuild them with `./hardware/test_roms/build.sh`.
+
+| Step | File | RESET vector | What it checks |
 | :--- | :--- | :--- | :--- |
-| 0 | *(без мікросхем)* | — | Подайте 5 В на роз'єм живлення і перевірте мультиметром 5 В / GND на панельках, 1 МГц на `CLOCK` та перехід `RESET` при натисканні `SW1`. |
-| 1 | `flash_ready/01_blink.bin` | `$8000` | **CPU + ROM + 74HC00 + VIA** (без RAM і LCD): блимає/перебирає `PB0–PB7` (світлодіоди `D1..D8`). |
-| 2 | `flash_ready/02_lcd_demo.bin` | `$80B3` | **RAM (стек + ZP) + LCD (текст) + 5 кнопок**: виводить `HELLO 65C02 PC!` та показує стан `M U D L R` (`#` при натисканні). |
-| 3 | `flash_ready/04_gfx_demo.bin` | `$80B3` | **Графічний режим ST7920 (128×64)**: заповнює екран смугастим візерунком. |
-| 4 | `flash_ready/05_doom_v2.bin` | `$A2AE` | **MINI-DOOM v6 (1 МГц, standalone)** — основна прошивка для запуску DOOM на платі. |
-| 5 | `flash_ready/06_launcher_menu.bin` | `$80B3` | **Лаунчер-меню** з іграми Guess / Snake / старий DOOM (опційно). |
+| 0 | *(no chips)* | — | Apply 5 V to the power jack. With a multimeter, check 5 V / GND on the sockets, the clock on CPU pin 37 (~2.5 V average on a multimeter, 1 MHz on a scope), and that `RESET` goes low while `SW1` is pressed. |
+| 0a | `flash_ready/00a_all_leds_on.bin` | `$8000` | **CPU + ROM (+ VIA)**: all 8 LEDs on, steady. Multimeter-friendly: CPU pin 25 (A15) ≈ 4.3 V proves the CPU runs from ROM (works without the VIA). With the VIA in, VIA pin 23 ≈ 4.3 V and PB0–PB7 = 5 V. Checksum `F3A6`. |
+| 0b | `flash_ready/00b_pattern_55.bin` | `$8000` | Same, but outputs `%01010101` (LEDs 1, 3, 5, 7 on). A wrong pattern points to a bad CPU↔VIA data line. Checksum `F2FC`. |
+| 0c | `flash_ready/00c_safe_blink.bin` | `$8000` | **CPU + ROM + 74HC00 + VIA**, no RAM: 3 flashes of all LEDs, then a running light (~0.33 s per step). NMOS-only opcodes, no RAM or stack, all vectors point to the start. Checksum `C661`. |
+| 1 | `flash_ready/01_blink.bin` | `$8000` | **CPU + ROM + 74HC00 + VIA** (no RAM, no LCD): blinks / walks `PB0–PB7` (LEDs `D1..D8`). |
+| 2 | `flash_ready/02_lcd_demo.bin` | `$80B3` | **RAM (stack + ZP) + LCD (text) + 5 buttons**: shows `HELLO 65C02 PC!` and the button state `M U D L R` (`#` when pressed). |
+| 3 | `flash_ready/04_gfx_demo.bin` | `$80B3` | **ST7920 graphics mode (128×64)**: fills the screen with a striped pattern. |
+| 4 | `flash_ready/05_doom_v2.bin` | `$A2AE` | **MINI-DOOM v6 (1 MHz, standalone)**: the main firmware for running DOOM on the board. |
+| 5 | `flash_ready/06_launcher_menu.bin` | `$80B3` | **Launcher menu** with Guess / Snake / old DOOM (optional). |
 
-### 4. Підключення ROM у плату та запуск DOOM
-1. **Знеструмте плату** перед встановленням або вийманням `AT28C256`.
-2. **Вставте ROM у панельку `U3` (`28C256`)**, сумістивши виїмку (ключ) на мікросхемі з ключем на платі.
-3. **Перевірте джампери та налаштування:**
-   - **`J2` (`CLOCK_SEL`)**: перемичка має подавати 1 МГц від генератора `X1` (`OUT`) на `CLOCK`.
-   - **`JP1` (`LED_EN`)**: замкніть джампер для увімкнення підсвітки дисплея `ST7920`.
-   - **`RV2` (`10K`)**: потенціометр контрасту `ST7920` (якщо екран порожній або повністю чорний — підкрутіть `RV2`).
-4. **Запуск:** подайте стабілізовані **5 В DC**; за потреби натисніть **`SW1` (`RESET`)**.
-5. **Керування в DOOM (`05_doom_v2.bin`):**
-   - `UP` / `DOWN` (`SW3`/`SW4`) — вперед / назад (у меню — вибір складності).
-   - `LEFT` / `RIGHT` (`SW5`/`SW6`) — поворот.
-   - `MIDDLE` (`SW2`) — дія / постріл / відкрити двері / `EXIT`.
-   - Комбінації: `MIDDLE + LEFT/RIGHT` — стрейф, `MIDDLE + DOWN` — карта рівня (Automap), `MIDDLE + UP` — зміна зброї.
+> Test the LEDs **with the LCD unplugged**. The LCD's data-line pull-ups can light the LEDs even when no program is running.
+
+### 4. Installing the ROM and running DOOM
+1. **Power the board off** before inserting or removing the `AT28C256`.
+2. **Insert the ROM into socket `U3` (`28C256`)**, matching the chip's notch with the key on the board.
+3. **Check the jumpers and settings:**
+   - **Clock:**
+     - **`J2` (`CLOCK_SEL`)** must route 1 MHz from the oscillator `X1` (`OUT`) to `CLOCK`.
+     - Without a working `X1`/`J2`, feed an external 1 MHz clock into CPU pin 37. An Arduino Uno works (sketch: `hardware/clock/uno_clock_1mhz/`).
+     - The W65C02 needs a 5 V clock (logic 1 ≥ 4.6 V), so a 3.3 V board such as an ESP32 is out of spec.
+   - **`JP1` (`LED_EN`)** connects the 8 LEDs on `PB0–PB7` to GND.
+     - Close it for the LED tests.
+     - **Open it when the LCD is connected.** The LEDs share the LCD data lines and load them.
+     - It does **not** control the LCD backlight.
+   - **`RV2` (`10K`)**: `ST7920` contrast potentiometer. If the screen is blank or fully dark, adjust `RV2`.
+4. **Start:** apply regulated **5 V DC** and press **`SW1` (`RESET`)** after power-on.
+5. **DOOM controls (`05_doom_v2.bin`):**
+   - `UP` / `DOWN` (`SW3`/`SW4`): forward / back (in the menu: difficulty).
+   - `LEFT` / `RIGHT` (`SW5`/`SW6`): turn.
+   - `MIDDLE` (`SW2`): use / fire / open doors / `EXIT`.
+   - Combos: `MIDDLE + LEFT/RIGHT` strafe, `MIDDLE + DOWN` level map (Automap), `MIDDLE + UP` switch weapon.
