@@ -23,3 +23,15 @@ _restore_backup_*/
 *-backups/
 .history/
 fp-info-cache
+
+# Python virtual environments
+.venv*/
+venv/
+
+# CMake build output
+build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+/emulator_c/Makefile
+.Rhistory
