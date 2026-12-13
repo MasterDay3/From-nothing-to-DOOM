@@ -5,9 +5,11 @@
     <td align="center" width="25%">
       <a href="https://github.com/MasterDay3"><img src="https://github.com/MasterDay3.png" width="200"></a>
       <h3>@MasterDay3</h3>
-    </td>
-    <td align="center" width="25%">
-      <a href="https://github.com/chasyuk"><img src="https://github.com/chasyuk.png" width="200"></a>
+       <td align="center" width="25%">
+      <a href="https://github.com/MasterDay3"><img src="https://github.com/MasterDay3.png" width="200"></a>
+      <h3>Mykola Zabulskyi</h3>
+      <a href="https://github.com/MasterDay3">@MasterDay3</a>
+    </td></a>
       <h3>Oleksandr Vlasiuk</h3>
       <a href="https://github.com/chasyuk">@chasyuk</a>
     </td>
