@@ -12,3 +12,14 @@ __pycache__/
 /emulator_c/debugger.cpp
 /emulator_c/debugger.hpp
 /01_blink.bin
+
+# KiCad local/service files
+*.lck
+*.kicad_prl
+*-erc.rpt
+*-drc.rpt
+_autosave-*
+_restore_backup_*/
+*-backups/
+.history/
+fp-info-cache

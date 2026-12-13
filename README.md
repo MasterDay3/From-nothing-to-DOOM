@@ -25,6 +25,34 @@
   </tr>
 </table>
 
+## Board schematic
+
+![65C02 computer schematic](schematic/schematic.png)
+
+KiCad project: [`schematic/`](schematic/) ([`6502_pc.kicad_sch`](schematic/6502_pc.kicad_sch), [`6502_pc.kicad_pcb`](schematic/6502_pc.kicad_pcb)). Without KiCad installed, you can view the schematic in the browser by dragging the `.kicad_sch` file onto [kicanvas.org](https://kicanvas.org).
+
+| Part | Chip | Address / role |
+| :--- | :--- | :--- |
+| CPU | W65C02 | 1 MHz clock (`X1` via `J2 CLOCK_SEL`, or external on `CLOCK`) |
+| ROM | AT28C256 (32 KB) | `$8000–$FFFF` |
+| RAM | 62256 (16 KB usable) | `$0000–$3FFF` |
+| VIA | W65C22 | `$6000–$7FFF`: PB0–PB7 = LCD data + 8 LEDs, PA5–PA7 = LCD RS / R/W / E, PA0–PA4 = 5 buttons |
+| Address decoding | 74HC00 | ROM `/CE = NOT A15`, RAM `/CS = NAND(CLK, NOT A15)`, VIA `/CS2 = NAND(NOT A15, A14)`, `CS1 = A13` |
+| Reset | NE555 + button `SW1` | power-on / manual reset |
+| Display | ST7920 128×64 LCD | 8-bit parallel mode (`PSB = VCC`) |
+
+> The fabricated board does not match these files exactly. See [`hardware/STATUS.md`](hardware/STATUS.md).
+
+## Photos
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="images/board_in_case.jpg" width="260"><br>The board in its 3D-printed case with the ST7920 display</td>
+    <td align="center" width="33%"><img src="images/board_leds.jpg" width="260"><br>Bring-up on the bench: the assembled board, LEDs on PB0–PB7, LCD on a ribbon cable</td>
+    <td align="center" width="33%"><img src="images/case_parts.jpg" width="320"><br>3D-printed case parts: display bezel, display box, base</td>
+  </tr>
+</table>
+
 ## Build & Run (C Emulator)
 
 ```sh
