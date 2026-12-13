@@ -35,3 +35,6 @@ CMakeCache.txt
 cmake_install.cmake
 /emulator_c/Makefile
 .Rhistory
+Testing/
+DartConfiguration.tcl
+CTestTestfile.cmake
